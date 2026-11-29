@@ -101,6 +101,7 @@
     }
     const CODE = /^([A-Z0-9&]{1,8})\s*[-–]\s+/;          // "GB1 - ", "CB1&2 - ", "AST - "
     const SETUP = /^set\s*up\b/i;
+    const TASK = /^(clean|reset|set\s*up\s+(for|the)|pack|count|prepare|restock|stock|return|collect|check|clear|bump|move|deliver|break\s*down|strike)\b/i;
 
     const blocks = [];
     const skipped = [];
@@ -145,9 +146,16 @@
       let isEvent = false;
       if (duty) {
         const b = isBold(r);
-        if (anyBoldInfo) isEvent = !!b;
-        else isEvent = !CODE.test(duty) && !!bar && (person || !!start)
-          && (!prevWasTask || !current || !current.bars.includes(bar));   // a new bar means a new event
+        // Not a job: "GB - CLEAN…", "CLEAN & RESET…", "SET UP FOR…", "COUNT STOCK…" etc.
+        const looksLikeEvent = !CODE.test(duty) && !TASK.test(duty);
+        const newBar = !current || !current.bars.includes(bar);
+        if (anyBoldInfo) {
+          // Bold is the rule. But a name on the first row of someone working a bar not seen yet on this
+          // tab, that isn't a job, is the event too (in case the bold didn't come through).
+          isEvent = !!b || (looksLikeEvent && person && !!bar && newBar && !SETUP.test(bar));
+        } else {
+          isEvent = looksLikeEvent && !!bar && (person || !!start) && (!prevWasTask || newBar);   // a new bar means a new event
+        }
       }
       if (isEvent) newBlock(duty, r, bar);
       prevWasTask = duty && !isEvent;
