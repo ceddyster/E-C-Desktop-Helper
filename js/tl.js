@@ -101,8 +101,9 @@
     }
     const CODE = /^([A-Z0-9&]{1,8})\s*[-–]\s+/;          // "GB1 - ", "CB1&2 - ", "AST - "
     const SETUP = /^set\s*up\b/i;
-    // A heading over the notes ("DUTY NOTES", "SET UP NOTES", "NOTES:"), even in bold, isn't an event.
-    const NOTES = /^(duty|duties|set\s*up|bar|general|closing|other|extra)?\s*(notes?|duties)\s*:?$/i;
+    // A heading over the notes ("DUTY NOTES", "NOTES:"), even in bold, isn't an event. (Set up is: "SET UP",
+    // "SET UP DUTIES" in bold, or SET UP in the Bar column, is the set-up team's event.)
+    const NOTES = /^(duty|duties|bar|general|closing|other|extra)?\s*(notes?|duties)\s*:?$/i;
     const TASK = /^(clean|reset|set\s*up\s+(for|the)|pack|count|prepare|restock|stock|return|collect|check|clear|bump|move|deliver|break\s*down|strike)\b/i;
 
     const blocks = [];
@@ -110,8 +111,11 @@
     let current = null;
     const sameName = (x) => String(x).toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
     const newBlock = (title, r, bar, auto) => {
-      const kind = SETUP.test(title) || SETUP.test(bar || '') ? 'setup' : 'event';
-      const name = kind === 'setup' ? 'Set up team' : title;
+      // A set-up event: SET UP in the Bar column, or "set up" in its name ("SET UP", "STOCKTAKE/SETUP").
+      const kind = SETUP.test(title) || /\bset\s*up\b/i.test(title) || SETUP.test(bar || '') ? 'setup' : 'event';
+      // Called "Set up team", unless set up is part of a longer name ("STOCKTAKE/SETUP"), which is kept.
+      const ownName = !auto && /\bset\s*up\b/i.test(title) && !SETUP.test(title);
+      const name = kind === 'setup' && !ownName ? 'Set up team' : title;
       // The same event name written again (e.g. on every row, or further down the tab) continues that event.
       const again = blocks.find((x) => sameName(x.title) === sameName(name));
       if (again) {
@@ -161,7 +165,7 @@
           // Bold is the rule. But a name on the first row of someone working a bar not seen yet on this
           // tab, that isn't a job, is the event too (in case the bold didn't come through).
           // A "GB - …" line is always a job, even in bold.
-          isEvent = (!!b && !CODE.test(duty)) || (looksLikeEvent && person && !!bar && newBar && !SETUP.test(bar));
+          isEvent = (!!b && !CODE.test(duty)) || (looksLikeEvent && person && (bar ? newBar && !SETUP.test(bar) : !current));
         } else {
           isEvent = looksLikeEvent && !!bar && (person || !!start) && (!prevWasTask || newBar);   // a new bar means a new event
         }
@@ -182,7 +186,7 @@
     // Join job-list lines into tasks: a new task starts at a "BAR - …" line or after a gap.
     const tasks = [];
     for (const l of lines) {
-      if (NOTES.test(l.text)) continue;
+      if (NOTES.test(l.text) || /^set\s*up\s+(duties|notes)\s*:?$/i.test(l.text)) continue;
       const prev = tasks[tasks.length - 1];
       if (prev && prev.lastRow === l.r - 1 && !CODE.test(l.text)) { prev.text += ' ' + l.text; prev.lastRow = l.r; }
       else tasks.push({ r: l.r, lastRow: l.r, text: l.text, code: (l.text.match(CODE) || [])[1] || '' });
