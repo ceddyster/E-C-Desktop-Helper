@@ -669,7 +669,7 @@
   const READER_VERSION = 15;
   // One version per kind of file. Bump just the kind whose reader changed, so only those files are
   // read again ("other" = files that weren't recognised, re-checked when a new kind is added).
-  const READERS = { tl: 2, beo: 1, cons: 2, mgr: 1, menu: 1, other: 3 };
+  const READERS = { tl: 3, beo: 1, cons: 2, mgr: 1, menu: 1, other: 3 };
   const kindOf = (entry) => (entry.menu ? 'menu' : entry.mgr ? 'mgr' : entry.cons ? 'cons' : entry.sheets[0].isTL ? 'tl' : entry.sheets[0].isBEO || entry.beoNumber ? 'beo' : 'other');
   // Files read before kinds were recorded: worked out from what Documents says about them.
   const kindFromInfo = (v) => { const d = (v && v.detail) || '';

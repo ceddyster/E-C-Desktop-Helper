@@ -101,6 +101,8 @@
     }
     const CODE = /^([A-Z0-9&]{1,8})\s*[-–]\s+/;          // "GB1 - ", "CB1&2 - ", "AST - "
     const SETUP = /^set\s*up\b/i;
+    // A heading over the notes ("DUTY NOTES", "SET UP NOTES", "NOTES:"), even in bold, isn't an event.
+    const NOTES = /^(duty|duties|set\s*up|bar|general|closing|other|extra)?\s*(notes?|duties)\s*:?$/i;
     const TASK = /^(clean|reset|set\s*up\s+(for|the)|pack|count|prepare|restock|stock|return|collect|check|clear|bump|move|deliver|break\s*down|strike)\b/i;
 
     const blocks = [];
@@ -135,11 +137,17 @@
       const rowText = row.map(low).join(' ');
       if (/bar hrs|closing duties|total .*hours/.test(rowText)) break;
       const name = norm(row[h.name]);
-      const duty = h.duties >= 0 ? norm(row[h.duties]) : '';
+      let duty = h.duties >= 0 ? norm(row[h.duties]) : '';
+      const notesRow = !!duty && NOTES.test(duty);
+      if (notesRow) duty = '';   // just a heading: skip the text, keep the row's person
       const bar = h.bar >= 0 ? norm(row[h.bar]).toUpperCase() : '';
       const startRaw = h.start >= 0 ? row[h.start] : '';
       const start = P().toTime(startRaw);
-      const person = name && !/^\d+$/.test(name);
+      // Not a person: a number, or a job typed in the Name column ("AST- RESET FOR LGPA"), which is
+      // taken as a job for that bar.
+      const nameIsJob = !!name && /^[A-Za-z0-9&]{1,6}\s*[-–](\s|$)/.test(name);
+      const person = name && !/^\d+$/.test(name) && !nameIsJob;
+      if (nameIsJob && !duty) lines.push({ r, text: name.replace(/^([A-Za-z0-9&]{1,6})\s*[-–]\s*/, (m, c) => `${c.toUpperCase()} - `) });
 
       // Is this Duties entry an event name? Bold says so. Without formatting info, guess:
       // text that isn't a "BAR - task" line, on a row that has someone (or a spot) and a bar.
@@ -152,13 +160,14 @@
         if (anyBoldInfo) {
           // Bold is the rule. But a name on the first row of someone working a bar not seen yet on this
           // tab, that isn't a job, is the event too (in case the bold didn't come through).
-          isEvent = !!b || (looksLikeEvent && person && !!bar && newBar && !SETUP.test(bar));
+          // A "GB - …" line is always a job, even in bold.
+          isEvent = (!!b && !CODE.test(duty)) || (looksLikeEvent && person && !!bar && newBar && !SETUP.test(bar));
         } else {
           isEvent = looksLikeEvent && !!bar && (person || !!start) && (!prevWasTask || newBar);   // a new bar means a new event
         }
       }
       if (isEvent) newBlock(duty, r, bar);
-      prevWasTask = duty && !isEvent;
+      prevWasTask = notesRow || (duty && !isEvent);
 
       if (person) {
         const status = !start && NOT_WORKING.test(norm(startRaw)) ? norm(startRaw) : '';
@@ -173,7 +182,7 @@
     // Join job-list lines into tasks: a new task starts at a "BAR - …" line or after a gap.
     const tasks = [];
     for (const l of lines) {
-      if (/^(duty|set\s*up)\s+notes?$/i.test(l.text)) continue;
+      if (NOTES.test(l.text)) continue;
       const prev = tasks[tasks.length - 1];
       if (prev && prev.lastRow === l.r - 1 && !CODE.test(l.text)) { prev.text += ' ' + l.text; prev.lastRow = l.r; }
       else tasks.push({ r: l.r, lastRow: l.r, text: l.text, code: (l.text.match(CODE) || [])[1] || '' });
