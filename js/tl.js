@@ -165,9 +165,11 @@
           // Bold is the rule. But a name on the first row of someone working a bar not seen yet on this
           // tab, that isn't a job, is the event too (in case the bold didn't come through).
           // A "GB - …" line is always a job, even in bold.
-          isEvent = (!!b && !CODE.test(duty)) || (looksLikeEvent && person && (bar ? newBar && !SETUP.test(bar) : !current));
+          isEvent = (!!b && !CODE.test(duty)) || (looksLikeEvent && person && (bar ? newBar && !SETUP.test(bar) : !current))
+            || (!!(person || start) && /^set\s*up$/i.test(duty));   // "SET UP" on someone's row: the set-up team, bold or not
         } else {
-          isEvent = looksLikeEvent && !!bar && (person || !!start) && (!prevWasTask || newBar);   // a new bar means a new event
+          isEvent = (looksLikeEvent && !!bar && (person || !!start) && (!prevWasTask || newBar))   // a new bar means a new event
+            || (!!(person || start) && /^set\s*up$/i.test(duty));
         }
       }
       if (isEvent) newBlock(duty, r, bar);
