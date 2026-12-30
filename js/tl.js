@@ -135,11 +135,14 @@
     };
 
     const lines = [];        // non-bold Duties text: {r, text}
+    let waiting = [];        // staff held for one row (see below)
     let prevWasTask = false;
     for (let r = h.r + 1; r < rows.length; r++) {
       const row = rows[r] || [];
       const rowText = row.map(low).join(' ');
-      if (/bar hrs|closing duties|total .*hours/.test(rowText)) break;
+      // The footer ("Bar Hrs:", "CLOSING DUTIES:", "Total … hours") ends the list. "Closing Duties" typed in
+      // the Duties column (no colon) is just a heading over jobs, and the rows below it still count.
+      if (/bar hrs|closing duties\s*:|total .*hours/.test(rowText)) break;
       const name = norm(row[h.name]);
       let duty = h.duties >= 0 ? norm(row[h.duties]) : '';
       const notesRow = !!duty && NOTES.test(duty);
@@ -165,26 +168,43 @@
           // Bold is the rule. But a name on the first row of someone working a bar not seen yet on this
           // tab, that isn't a job, is the event too (in case the bold didn't come through).
           // A "GB - …" line is always a job, even in bold.
+          // …or a different team on the same bar later in the day (lunch team 10:30, dinner team 17:00).
+          const otherTeam = !!start && !!current && !prevWasTask && current.kind !== 'setup'
+            && (current.staffDetail.length || current.missing.length)
+            && !current.staffDetail.some((d) => d.start === start) && !current.missing.some((m) => m.start === start);
           isEvent = (!!b && !CODE.test(duty)) || (looksLikeEvent && person && (bar ? newBar && !SETUP.test(bar) : !current))
+            || (looksLikeEvent && !!(person || start) && !!bar && !SETUP.test(bar) && otherTeam)
             || (!!(person || start) && /^set\s*up$/i.test(duty));   // "SET UP" on someone's row: the set-up team, bold or not
         } else {
           isEvent = (looksLikeEvent && !!bar && (person || !!start) && (!prevWasTask || newBar))   // a new bar means a new event
             || (!!(person || start) && /^set\s*up$/i.test(duty));
         }
       }
-      if (isEvent) newBlock(duty, r, bar);
+      if (isEvent) {
+        newBlock(duty, r, bar);
+        // Someone on the row just above, with no bar, starting at this team's time, is the first of this team.
+        for (const w of waiting) if (w.d.start === start || !start) current.staffDetail.push(w.d); else pick(w.r, '').staffDetail.push(w.d);
+        waiting = [];
+      } else if (waiting.length) { for (const w of waiting) pick(w.r, '').staffDetail.push(w.d); waiting = []; }
       prevWasTask = notesRow || (duty && !isEvent);
 
       if (person) {
-        const status = !start && NOT_WORKING.test(norm(startRaw)) ? norm(startRaw) : '';
+        // Anything in Start that isn't a time (REJ, CXL, Res, Flu, Sick…) means they aren't working.
+        const status = !start && norm(startRaw) ? norm(startRaw) : '';
+        const d = { name: niceName(name), start, bar };
         if (status) { skipped.push(`${niceName(name)} (${status})`); }
-        else pick(r, bar).staffDetail.push({ name: niceName(name), start, bar });
+        // First row of a team with no bar or duty, at a different time from the team above: it may belong
+        // to the event named on the next row, so wait one row.
+        else if (!bar && !duty && start && current && !current.staffDetail.some((x) => x.start === start) && !current.missing.some((m) => m.start === start)) waiting.push({ r, d });
+        else pick(r, bar).staffDetail.push(d);
       } else if (start || isYellow(r)) {
         if (start || bar) pick(r, bar).missing.push({ start, bar });
       }
       if (duty && !isEvent) lines.push({ r, text: duty });
     }
 
+    for (const w of waiting) pick(w.r, '').staffDetail.push(w.d);
+    waiting = [];
     // Join job-list lines into tasks: a new task starts at a "BAR - …" line or after a gap.
     const tasks = [];
     for (const l of lines) {
@@ -204,6 +224,17 @@
       if (t.code) {
         const fits = (b) => b.bars.some((bar) => bar === t.code || t.code.startsWith(bar) || bar.startsWith(t.code));
         target = blocks.filter((b) => fits(b) && b.starts.some((s0) => s0 <= t.r)).sort((a, b) => Math.max(...b.starts.filter((s0) => s0 <= t.r)) - Math.max(...a.starts.filter((s0) => s0 <= t.r)))[0] || blocks.find(fits);
+      }
+      if (!target) {
+        // "Clean & Clear Astral Bar", "Clean + Clear CC & Salons": the event on the bar it names.
+        const txt = t.text.toUpperCase();
+        const WORDS = { AST: /\bASTRAL\b/, BOT: /\bBOTANICAL\b|\bBOTS?\b/, GB: /\bGRAND BALLROOM\b/, CB: /\bCROWN BALLROOM\b/, STU: /\bSTUDIOS?\b/ };
+        const named = (bar) => (bar.length >= 2 && new RegExp(`(^|[^A-Z0-9])${bar.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Z0-9]|$)`).test(txt))
+          || Object.entries(WORDS).some(([code, re]) => bar.startsWith(code) && re.test(txt));
+        const hits = blocks.filter((b) => b.bars.some(named));
+        // Several teams on that bar (lunch and dinner): the last one listed above the job.
+        const above = hits.filter((b) => b.starts.some((s0) => s0 <= t.r));
+        target = (above.length ? above : hits).sort((a, b) => Math.max(...a.starts) - Math.max(...b.starts)).pop() || null;
       }
       target = target || blockAt(t.r);
       if (target) target.tasks.push(t.text);
